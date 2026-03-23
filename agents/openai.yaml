@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitHub MIT Game Finder"
+  short_description: "Find MIT game repos and export HTML"
+  default_prompt: "Use $my-open-skill to find MIT-licensed GitHub game projects for a specific genre and turn the results into an HTML reference page."
