@@ -61,6 +61,7 @@ The generated HTML should:
 
 - Use a warm editorial style similar to the user's reference file.
 - Include a hero section, featured projects, a larger grid of additional matches, and practical usage notes.
+- Show the first public README screenshot, GIF, or cover image on a repository card when one is available.
 - Show repository badges such as MIT, language, stars, and a few topics.
 - Include clickable GitHub links.
 - Include the exact search angles used for traceability.
@@ -68,7 +69,7 @@ The generated HTML should:
 ## Scripts
 
 - `scripts/find_mit_game_repos.py`
-  Search GitHub's repository API with MIT-only filters, de-duplicate matches across multiple queries, and render a static HTML report.
+  Search GitHub's repository API with MIT-only filters, de-duplicate matches across multiple queries, extract the first usable README image when available, and render a static HTML report.
 
 ## References
 

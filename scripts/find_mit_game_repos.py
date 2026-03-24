@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import html
 import json
 import os
+import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -37,6 +40,8 @@ class RepoMatch:
     homepage: str = ""
     license_spdx: str = ""
     license_name: str = ""
+    default_branch: str = ""
+    preview_image_url: str = ""
     matched_queries: list[str] = field(default_factory=list)
 
     @property
@@ -150,10 +155,77 @@ def fetch_repository(owner: str, repo: str, headers: dict[str, str]) -> dict[str
     return fetch_json(url, headers)
 
 
+def fetch_readme(owner: str, repo: str, headers: dict[str, str]) -> dict[str, Any] | None:
+    url = f"{API_BASE}/repos/{owner}/{repo}/readme"
+    try:
+        return fetch_json(url, headers)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
 def iso_to_date(value: str) -> str:
     if not value:
         return ""
     return value.split("T", 1)[0]
+
+
+def decode_readme_content(readme: dict[str, Any]) -> str:
+    content = readme.get("content")
+    if not content:
+        return ""
+    encoding = readme.get("encoding")
+    if encoding != "base64":
+        return ""
+    try:
+        return base64.b64decode(content).decode("utf-8", errors="replace")
+    except ValueError:
+        return ""
+
+
+def normalize_image_url(
+    image_ref: str, owner: str, repo: str, default_branch: str
+) -> str:
+    image_ref = image_ref.strip()
+    if not image_ref:
+        return ""
+    if image_ref.startswith(("http://", "https://")):
+        return image_ref
+    if image_ref.startswith("//"):
+        return f"https:{image_ref}"
+    if image_ref.startswith("/"):
+        image_ref = image_ref.lstrip("/")
+    image_ref = image_ref.replace("\\", "/")
+    image_ref = re.sub(r"^\./", "", image_ref)
+    return (
+        f"https://raw.githubusercontent.com/"
+        f"{owner}/{repo}/{default_branch}/{urllib.parse.quote(image_ref, safe='/')}"
+    )
+
+
+def extract_first_image_url(
+    readme_text: str,
+    owner: str,
+    repo: str,
+    default_branch: str,
+) -> str:
+    if not readme_text:
+        return ""
+
+    markdown_matches = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", readme_text)
+    html_matches = re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', readme_text, re.I)
+    candidates = markdown_matches + html_matches
+
+    for candidate in candidates:
+        candidate = candidate.strip()
+        if not candidate or candidate.lower().startswith("data:"):
+            continue
+        normalized = normalize_image_url(candidate, owner, repo, default_branch)
+        lower = normalized.lower()
+        if any(ext in lower for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")):
+            return normalized
+    return ""
 
 
 def collect_matches(args: argparse.Namespace) -> list[RepoMatch]:
@@ -193,7 +265,17 @@ def collect_matches(args: argparse.Namespace) -> list[RepoMatch]:
                     homepage=details.get("homepage") or "",
                     license_spdx=license_info.get("spdx_id") or "",
                     license_name=license_info.get("name") or "",
+                    default_branch=details.get("default_branch") or "main",
                 )
+                readme = fetch_readme(owner, name, headers)
+                if readme:
+                    readme_text = decode_readme_content(readme)
+                    match.preview_image_url = extract_first_image_url(
+                        readme_text,
+                        owner,
+                        name,
+                        match.default_branch,
+                    )
                 merged[full_name] = match
             if query not in match.matched_queries:
                 match.matched_queries.append(query)
@@ -245,8 +327,16 @@ def escape(text: str) -> str:
 
 def render_card(repo: RepoMatch, featured: bool = False) -> str:
     classes = "card featured" if featured else "card"
+    media_html = ""
+    if repo.preview_image_url:
+        media_html = (
+            f'\n          <a class="card-media" href="{escape(repo.html_url)}" '
+            'target="_blank" rel="noopener noreferrer">'
+            f'<img src="{escape(repo.preview_image_url)}" alt="{escape(repo.full_name)} preview"></a>'
+        )
     return f"""
         <article class="{classes}">
+          {media_html}
           <h3><a href="{escape(repo.html_url)}" target="_blank" rel="noopener noreferrer">{escape(repo.full_name)}</a></h3>
           <div class="badge-row">
             {render_badges(repo)}
@@ -363,11 +453,33 @@ def render_html(title: str, intro: str, queries: list[str], matches: list[RepoMa
       border-radius: 20px;
       padding: 20px;
       box-shadow: var(--shadow);
+      overflow: hidden;
     }}
 
     .card.featured {{
       background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(247, 240, 228, 0.98));
       border-color: rgba(157, 78, 221, 0.28);
+    }}
+
+    .card-media {{
+      display: block;
+      margin: -20px -20px 16px;
+      overflow: hidden;
+      border-bottom: 1px solid var(--line);
+      background:
+        linear-gradient(135deg, rgba(157, 78, 221, 0.08), rgba(255, 236, 179, 0.55));
+    }}
+
+    .card-media img {{
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      transition: transform 180ms ease;
+    }}
+
+    .card-media:hover img {{
+      transform: scale(1.02);
     }}
 
     .badge-row {{
